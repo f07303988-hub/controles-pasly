@@ -4260,7 +4260,7 @@ const telsAstreinte = () => (S.ast.tel || []).map(t => { const j = Math.floor((D
 function blocTelAstreinte(silencieux = false){
   if (!S.ast.tel) return '';
   const l = telsAstreinte(), pl = l.length > 1;
-  if (!l.length) return silencieux ? '' : `<div class="bloc"><b>Téléphone d'astreinte</b><p class="aide" style="margin:4px 0 0">Aucun échange noté. Sur ce téléphone, ouvrez Pasly Astreinte › Administration : vérifiez qu'il est connecté au serveur et déclaré « téléphone d'astreinte ».</p></div>`;
+  if (!l.length) return silencieux ? '' : `<div class="bloc"><b>Téléphone d'astreinte</b><p class="aide" style="margin:4px 0 0">Aucun échange noté. Sur ce téléphone, ouvrez Pasly Astreinte › Administration : vérifiez qu'il est connecté au serveur, puis cochez « Surveiller ce téléphone ». Les téléphones personnels des élus ne sont pas suivis.</p></div>`;
   return l.filter(e => !silencieux || e.silence).map(e => `<div class="bloc" style="border-left:6px solid var(--${e.silence ? 'retard' : 'ok'})"><b>Téléphone d'astreinte${pl ? ` (${esc(e.t.systeme || 'appareil')})` : ''}</b>
     <p class="${e.silence ? 'alerte' : 'meta'}" style="margin:4px 0 0">Dernier échange ${quand(new Date(e.t.vu_le))}${e.silence ? ` : silencieux depuis ${e.j} jours` : ''}</p>
     ${e.t.en_attente ? `<p class="aide" style="margin:4px 0 0">${e.t.en_attente > 1 ? `${e.t.en_attente} signalements restaient` : '1 signalement restait'} à envoyer à ce moment-là.</p>` : ''}
@@ -4323,7 +4323,7 @@ async function photosAst(){
 
 const AppAst = {
   async retirerTelAstreinte(id){
-    if (!await confirmer('Ne plus surveiller ce téléphone ? Il réapparaîtra s’il échange à nouveau en étant déclaré « téléphone d’astreinte ».')) return;
+    if (!await confirmer('Ne plus surveiller ce téléphone ? Il réapparaîtra tant que « Surveiller ce téléphone » y reste coché (Pasly Astreinte › Administration).')) return;
     try { await q(sb.from('astreinte_presence').delete().eq('appareil', id)); toast('Téléphone retiré de la surveillance'); await recharger(); } catch {}
   },
   filtreAst(k){ S.ast.filtre = k; rendre(); },
