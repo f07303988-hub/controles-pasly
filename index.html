@@ -122,6 +122,14 @@ table.synth tfoot td{font-weight:700}
 .grp-ligne input[type=checkbox]{width:22px;height:22px;margin-top:2px}
 .grp-ligne .grp-detail{grid-column:2;display:grid;gap:6px}
 .grp-ligne select,.grp-ligne input[type=text]{min-height:40px}
+.asst-type .asst-nom{display:block;margin:0;font-weight:400;cursor:pointer}
+.asst-nom small{display:block;margin-top:2px}
+.asst-type .grp-detail[hidden],.asst-champs[hidden]{display:none}
+.asst-ctr{border-top:1px solid var(--ligne);padding-top:8px}
+.asst-suite{margin:4px 0 0}
+.a-completer{border-color:var(--bientot);margin-top:10px}
+.a-completer p{margin:6px 0 0}
+.a-completer small{display:block}
 .groupe-info{background:var(--papier);border-radius:6px;padding:6px 8px;margin-top:6px;font-size:.88rem}
 .apercu-bilan{background:#fff;color:#111;border:1px solid var(--ligne);border-radius:8px;padding:12px;font-size:.88rem;overflow-x:auto}
 .apercu-bilan h1{font-size:1.3rem}.apercu-bilan h2{font-size:1.05rem;margin:14px 0 6px}
@@ -514,6 +522,19 @@ const MODELES = [
   { cat:"Point d'eau incendie", libelle:'Contrôle technique périodique (débit et pression)',  v:3, u:'an' },
 ];
 const CATEGORIES = [...new Set(MODELES.map(m => m.cat))];
+/* Assistant d'équipement par bâtiment : équipements courants ; ctr = intitulés repris de MODELES (périodicités à un seul endroit) */
+const EQUIP_TYPES = [
+  { nom:'Extincteurs',                        cat:'Sécurité incendie',    re:/extincteur/,                    lieu:'Couloir, cuisine…', ctr:[/extincteurs/] },
+  { nom:'Alarme incendie',                    cat:'Sécurité incendie',    re:/alarme|\bssi\b/,                lieu:"Hall d'entrée…",    ctr:[/alarme/] },
+  { nom:'Éclairage de sécurité (BAES)',       cat:'Sécurité incendie',    re:/baes|eclairage de secu|issue de secours/, lieu:'Issues de secours…', ctr:[/baes/] },
+  { nom:'Désenfumage',                        cat:'Sécurité incendie',    re:/desenfumage/,                   lieu:'Cage d’escalier…',  ctr:[/desenfumage/] },
+  { nom:'Installation électrique',            cat:'Électricité',          re:/(installation|tableau|armoire).*electri/,                       lieu:'Tableau général…',  ctr:[/electriques/] },
+  { nom:'Installation de gaz',                cat:'Gaz',                  re:/installations? (de )?gaz|reseau (de )?gaz/, lieu:'Coffret, cuisine…', ctr:[/de gaz/] },
+  { nom:'Chaudière',                          cat:'Chauffage',            re:/chaudiere/,                     lieu:'Chaufferie…',       ctr:[/chaudiere/, /ramonage/] },
+  { nom:'Climatisation ou pompe à chaleur',   cat:'Climatisation',        re:/climatis|pompe a chaleur|\bpac\b/, lieu:'Salle, façade…', ctr:[/fluides/, /12 kw/] },
+  { nom:'Défibrillateur',                     cat:'Défibrillateur (DAE)', re:/defibrillateur|\bdae\b/,        lieu:'Façade, hall…',     ctr:[/voyant/, /maintenance/] },
+  { nom:'Porte ou portail automatique',       cat:'Portes et portails',   re:/port(e|ail).*(auto|motoris|electri)/,   lieu:'Entrée, cour…',     ctr:[/portes/] },
+];
 const RESULTATS = { conforme:'Conforme', reserves:'Avec réserves', non_conforme:'Non conforme' };
 /* ---- Module Incidents : libellés (les codes sont vérifiés par la base) ---- */
 const CAT_INC = { plomberie:'Plomberie', chauffage:'Chauffage', electricite:'Électricité', menuiserie:'Menuiserie', serrurerie:'Serrurerie',
@@ -1412,6 +1433,48 @@ function registreImpression(d){
   return h;
 }
 /* Point 7 : contrôles habituels d'une catégorie d'équipement (modèles indicatifs, à valider) */
+/* ---------- Garde-fous de saisie : catégorie, doublons, dernier contrôle ---------- */
+const canonCat = v => CATEGORIES.find(c => norm(c) === norm(v).trim()) || v;
+function devinerCategorie(nom){
+  const n = norm(nom), t = EQUIP_TYPES.find(x => x.re.test(n));
+  return t ? t.cat : /toboggan|balancoire|tourniquet|jeu a ressort|aire de jeu/.test(n) ? 'Aire de jeux' : '';
+}
+const motsNom = nom => [...new Set(norm(nom).split(/[^a-z0-9]+/).filter(m => m && !['a','au','aux','de','du','des','d','l','la','le','les','et','en'].includes(m)).map(m => m.replace(/s$/, '')))];
+/* Même équipement probable : mêmes mots, ou un seul mot de plus d'un côté. Un numéro ou une référence différents les distinguent (« Chaudière 1 », « Chaudière 2 »). */
+function nomsProches(a, b){
+  const A = motsNom(a), B = motsNom(b); if (!A.length || !B.length) return false;
+  const da = A.filter(x => !B.includes(x)), db = B.filter(x => !A.includes(x)), dif = [...da, ...db];
+  return !(da.length && db.length) && dif.length <= 1 && !dif.some(x => /\d/.test(x));
+}
+/* Deux emplacements renseignés et différents : ce sont deux équipements distincts */
+const lieuxDistincts = (a, b) => !!(norm(a).trim() && norm(b).trim() && norm(a).trim() !== norm(b).trim());
+const doublonsPossibles = (nom, siteId, lieu, sauf) => S.equipements.filter(e => e.actif && e.id !== sauf && e.site_id === siteId && nomsProches(e.nom, nom) && !lieuxDistincts(e.localisation, lieu));
+/* Échéance suivante, même calcul que la base (v_echeances) */
+function dateSuivante(iso, v, u){
+  if (u === 'mois' || u === 'an') return ajoutMois(iso, u === 'an' ? v * 12 : v);
+  const d = dateObj(iso); d.setDate(d.getDate() + (u === 'semaine' ? 7 * v : v)); return isoLocal(d);
+}
+const noteDernier = iso => `Dernier contrôle déclaré à la saisie : ${fmt(iso)} (rapport non enregistré dans l'application).`;
+const texteSuivante = iso => { const j = ecart(iso); return `Prochaine échéance : ${fmt(iso)}${j < 0 ? ` (en retard de ${-j} jour${j < -1 ? 's' : ''})` : ''}`; };
+/* L'assistant concerne les bâtiments, pas les aires de jeux ni les points d'eau incendie */
+function siteBatiment(id){
+  const l = S.equipements.filter(e => e.site_id === id && e.actif);
+  const site = S.sites.find(x => x.id === id);
+  if (/aire de jeu|points? d'eau/.test(norm(site?.nom))) return false;
+  return !l.length || l.some(e => !["aire de jeux", "point d'eau incendie"].includes(norm(e.categorie)));
+}
+function blocACompleter(){
+  if (!estAdmin()) return '';
+  const act = S.equipements.filter(e => e.actif && siteActif(S.sites.find(x => x.id === e.site_id)));
+  const sansCat = act.filter(e => !String(e.categorie || '').trim()), paires = [];
+  act.forEach((e, i) => act.slice(i + 1).forEach(f => { if (e.site_id === f.site_id && nomsProches(e.nom, f.nom) && !lieuxDistincts(e.localisation, f.localisation)) paires.push([e, f]); }));
+  if (!sansCat.length && !paires.length) return '';
+  const site = e => esc(S.sites.find(x => x.id === e.site_id)?.nom || '');
+  return `<div class="bloc a-completer"><b>Fiches à compléter</b>
+    ${paires.map(([e, f]) => `<p>Doublon possible, ${site(e)} : <button class="lien" onclick="App.fiche('${e.id}')">${esc(e.nom)}</button> et <button class="lien" onclick="App.fiche('${f.id}')">${esc(f.nom)}</button>.
+      <small class="aide">S'il y en a bien deux, précisez leur emplacement.</small></p>`).join('')}
+    ${sansCat.map(e => `<p>Sans catégorie, ${site(e)} : <button class="lien" onclick="App.formEquipement('${e.id}')">${esc(e.nom)}</button></p>`).join('')}</div>`;
+}
 const modelesCategorie = cat => cat ? MODELES.filter(m => norm(m.cat) === norm(cat).trim()) : [];
 /* Pré-cochage : tous les contrôles si la catégorie en compte 3 au plus ; sinon ceux dont un mot-clé figure dans le nom de l'équipement */
 const MOTS_VIDES = new Set(['verification','controle','entretien','systeme','incendie','installations','periodique','securite','annuel','principal','fonctionnelle','routine','visuelle']);
@@ -1871,6 +1934,7 @@ function rendreBat(){
     h += `<h2>Équipements (${actifs.length})</h2>`;
     h += actifs.length ? `<ul class="lignes">${actifs.map(e => `<li tabindex="0" role="button" onclick="App.fiche('${e.id}')"><span class="pastille s-${pireStatut(e.id)}" aria-hidden="true"></span>
       <div><b>${esc(e.nom)}</b><small>${esc([e.categorie, e.localisation].filter(Boolean).join(', ')) || '&nbsp;'}</small></div>${etiquetteEquipement(e.id)}</li>`).join('')}</ul>` : '<p class="vide">Aucun équipement en service.</p>';
+    if (estAdmin() && siteActif(site) && siteBatiment(id)) h += `<button class="${actifs.length ? 'secondaire' : 'principal'}" style="width:100%;margin:8px 0" onclick="App.assistantBat('${id}')">${actifs.length ? 'Ajouter des équipements courants' : 'Équiper ce bâtiment'}</button>`;
     if (arch.length) h += `<p class="aide">Archivés : ${arch.map(e => `<button class="lien" onclick="App.fiche('${e.id}')">${esc(e.nom)}</button>`).join(', ')}</p>`;
     if (peutSaisir() && S.groupesOk) h += `<button class="secondaire" style="width:100%;margin:8px 0" onclick="App.formGroupe({ site:'${d.site.id}' })">Contrôle groupé dans ce bâtiment</button>`;
     h += `<h2>Contrôles prévus et échéances</h2>`;
@@ -2868,11 +2932,12 @@ function vueEquipements(){
   const nbArch = S.equipements.filter(archive).length;
   if (nbArch) h += `<p class="aide" style="margin:4px 0 0">${nbArch} équipement${nbArch > 1 ? 's' : ''} archivé${nbArch > 1 ? 's' : ''}.
     <button class="lien" onclick="App.basculerArchives()">${S.voirArchives ? 'Masquer les archives' : 'Afficher les archives'}</button></p>`;
+  h += blocACompleter();
   for (const s of S.sites){
     if (!siteActif(s) && !S.voirArchives) continue;
     const eq = S.equipements.filter(e => e.site_id === s.id && (S.voirArchives || !archive(e)));
     h += `<h2>${esc(s.nom)}${siteActif(s) ? '' : ' <span class="etiquette s-aucun">Site archivé</span>'}</h2><button class="lien" style="margin:-4px 0 6px" onclick="App.ficheBatiment('${s.id}')">Fiche du bâtiment ›</button>`;
-    if (!eq.length){ h += `<p class="vide">Aucun équipement ${S.voirArchives ? 'enregistré' : 'en service'}.</p>`; continue; }
+    if (!eq.length){ h += `<p class="vide">Aucun équipement ${S.voirArchives ? 'enregistré' : 'en service'}.</p>${estAdmin() && siteActif(s) && siteBatiment(s.id) ? `<button class="principal" style="width:100%" onclick="App.assistantBat('${s.id}')">Équiper ce bâtiment</button>` : ''}`; continue; }
     h += `<ul class="lignes">${eq.map(e => `<li tabindex="0" role="button" onclick="App.fiche('${e.id}')">
       <span class="pastille s-${archive(e) ? 'aucun' : pireStatut(e.id)}" aria-hidden="true"></span>
       <div><b>${esc(e.nom)}</b><small>${esc([e.categorie, e.localisation].filter(Boolean).join(', ')) || '&nbsp;'}</small></div>
@@ -4653,8 +4718,9 @@ const App = {
     ouvrir(tete(id ? "Modifier l'équipement" : 'Nouvel équipement') + `
       <form data-id="${id || nouvelId()}" onsubmit="App.enregistrerEquipement(event,'${id || ''}')">
         <label>Site<select name="site_id" required>${S.sites.filter(s => siteActif(s) || s.id === e.site_id).map(s => `<option value="${s.id}" ${s.id === e.site_id ? 'selected' : ''}>${esc(s.nom)}</option>`).join('')}</select></label>
-        <label>Nom<input name="nom" required value="${esc(e.nom)}" placeholder="Chaudière gaz, DAE du hall…"></label>
-        <label>Catégorie<input name="categorie" list="cats" value="${esc(e.categorie)}"></label>
+        <label>Nom<input name="nom" required value="${esc(e.nom)}" placeholder="Chaudière gaz, DAE du hall…" onchange="App.proposerCategorie(this.form)"></label>
+        <label>Catégorie (obligatoire)<input name="categorie" list="cats" required value="${esc(e.categorie || devinerCategorie(e.nom))}">
+          <span class="aide">Choisissez dans la liste pour obtenir les contrôles habituels.</span></label>
         <datalist id="cats">${CATEGORIES.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
         <label>Emplacement<input name="localisation" value="${esc(e.localisation)}" placeholder="Chaufferie, hall d'entrée…"></label>
         <div class="deux"><label>Marque<input name="marque" value="${esc(e.marque)}"></label><label>Modèle<input name="modele" value="${esc(e.modele)}"></label></div>
@@ -4664,11 +4730,21 @@ const App = {
           ${id ? `<button type="button" class="danger" onclick="App.supprimerEquipement('${id}')">Supprimer</button>` : ''}</div>
       </form>`);
   },
+  proposerCategorie(form){ if (!form.categorie.value.trim()) form.categorie.value = devinerCategorie(form.nom.value); },
   async enregistrerEquipement(ev, id){
     ev.preventDefault();
     const f = new FormData(ev.target);
     const d = {};
     ['site_id','nom','categorie','localisation','marque','modele','numero_serie','notes'].forEach(k => d[k] = vide((f.get(k) || '').trim()));
+    if (!d.nom || !d.categorie) return toast('Indiquez le nom et la catégorie.', true);
+    d.categorie = canonCat(d.categorie);
+    const av = id && S.equipements.find(x => x.id === id);
+    if (!av || av.nom !== d.nom || av.site_id !== d.site_id || (av.localisation || null) !== d.localisation){
+      const dbl = doublonsPossibles(d.nom, d.site_id, d.localisation, id);
+      if (dbl.length && !await confirmer(`Déjà enregistré dans ce bâtiment : « ${dbl.map(x => x.nom).join(' », « ')} ». S'agit-il bien d'un autre équipement ?`)) return;
+    }
+    const serie = d.numero_serie && (!av || av.numero_serie !== d.numero_serie) && S.equipements.find(x => x.id !== id && x.numero_serie && norm(x.numero_serie).trim() === norm(d.numero_serie));
+    if (serie && !await confirmer(`Le numéro de série ${d.numero_serie} est déjà celui de « ${serie.nom} ». Enregistrer quand même ?`)) return;
     try {
       const cle = id || ev.target.dataset.id;
       if (id) await q(sb.from('equipements').update(d).eq('id', id).select('id').single());
@@ -4710,9 +4786,10 @@ const App = {
     const e = S.equipements.find(x => x.id === eqId);
     const modeles = MODELES.filter(m => !e?.categorie || m.cat === e.categorie);
     const liste = modeles.length ? modeles : MODELES;
+    const dejaFait = !!(planId && S.echeances.find(x => x.plan_id === planId)?.dernier_controle);
     ouvrir(tete(planId ? 'Modifier le contrôle prévu' : 'Nouveau contrôle prévu') + `
       <p class="sous" style="margin:-6px 0 12px">${esc(e?.nom)}</p>
-      <form data-id="${planId || nouvelId()}" onsubmit="App.enregistrerPlan(event,'${eqId}','${planId || ''}')">
+      <form data-id="${planId || nouvelId()}" oninput="App.calculEcheance(event)" onsubmit="App.enregistrerPlan(event,'${eqId}','${planId || ''}')">
         ${planId ? '' : `<label>Contrôle type<select onchange="App.appliquerModele(this)">
           <option value="">Choisir un modèle (facultatif)</option>
           ${liste.map(m => `<option value="${MODELES.indexOf(m)}">${esc(m.cat)} : ${esc(m.libelle)}</option>`).join('')}
@@ -4722,8 +4799,10 @@ const App = {
           <label>Tous les<input name="periodicite_valeur" type="number" min="1" required value="${p.periodicite_valeur}"></label>
           <label>&nbsp;<select name="periodicite_unite">${['jour','semaine','mois','an'].map(u => `<option value="${u}" ${p.periodicite_unite === u ? 'selected' : ''}>${{ jour:'jour(s)', semaine:'semaine(s)', mois:'mois', an:'an(s)' }[u]}</option>`).join('')}</select></label>
         </div>
-        <label>Date du premier contrôle attendu<input name="date_depart" type="date" value="${esc(p.date_depart)}">
-          <span class="aide">Sert uniquement tant qu'aucun contrôle n'a été enregistré. Pour reprendre l'historique, enregistrez plutôt le dernier contrôle réalisé.</span></label>
+        ${dejaFait ? '' : `<label>Date du dernier contrôle réalisé<input name="dernier" type="date" max="${aujourdhui()}">
+          <span class="aide">L'échéance suivante est calculée automatiquement. Si vous avez le rapport, enregistrez plutôt le contrôle depuis la fiche de l'équipement.</span></label>`}
+        <label>${dejaFait ? 'Date du premier contrôle attendu' : 'Prochaine échéance'}<input name="date_depart" type="date" value="${esc(p.date_depart)}">
+          <span class="aide">${dejaFait ? "Sans effet ici : l'échéance suit le dernier contrôle enregistré." : "Calculée d'après le dernier contrôle, ou saisie à la main s'il est inconnu."}</span></label>
         <label>Prestataire<input name="prestataire" value="${esc(p.prestataire)}"></label>
         <label>Contact du prestataire<input name="contact" value="${esc(p.contact)}" placeholder="Téléphone, e-mail"></label>
         <label>Prévenir combien de jours avant<input name="rappel_jours" type="number" min="0" value="${p.rappel_jours}"></label>
@@ -4739,6 +4818,12 @@ const App = {
     const m = MODELES[sel.value]; if (!m) return;
     const f = sel.form;
     f.libelle.value = m.libelle; f.periodicite_valeur.value = m.v; f.periodicite_unite.value = m.u;
+    App.calculEcheance({ currentTarget:f });
+  },
+  calculEcheance(ev){
+    const f = ev.currentTarget, v = parseInt(f.periodicite_valeur.value, 10);
+    if (ev.target && !['dernier','periodicite_valeur','periodicite_unite'].includes(ev.target.name)) return;
+    if (f.dernier?.value && v > 0) f.date_depart.value = dateSuivante(f.dernier.value, v, f.periodicite_unite.value);
   },
   async enregistrerPlan(ev, eqId, planId){
     ev.preventDefault();
@@ -4756,6 +4841,7 @@ const App = {
       notes: vide(f.get('notes').trim()),
     };
     if (planId) d.actif = f.get('actif') === 'on';
+    if (f.get('dernier')) d.notes = [d.notes, noteDernier(f.get('dernier'))].filter(Boolean).join('\n');
     try {
       if (planId) await q(sb.from('plans').update(d).eq('id', planId));
       else await insererUneFois('plans', { id:ev.target.dataset.id, ...d });
@@ -5202,6 +5288,95 @@ const App = {
   },
 
   /* ================= Contrôles habituels (point 7) ================= */
+  /* ---------- Assistant d'équipement d'un bâtiment ---------- */
+  assistantBat(siteId){
+    if (!estAdmin()) return toast('Seul un administrateur crée les équipements.', true);
+    const site = S.sites.find(x => x.id === siteId); if (!site) return;
+    const eqs = S.equipements.filter(e => e.site_id === siteId && e.actif);
+    ouvrir(tete('Équiper le bâtiment') + `
+      <p class="sous" style="margin:-6px 0 6px">${esc(site.nom)}</p>
+      <p class="aide">Cochez ce qui existe dans le bâtiment. Laissez vide ce que vous ne savez pas : tout peut être complété plus tard.</p>
+      <form data-site="${siteId}" oninput="App.asstMaj()" onsubmit="App.creerAssistant(event)">
+        <div class="bloc" style="margin:0">${EQUIP_TYPES.map((t, i) => {
+          const la = eqs.filter(e => t.re.test(norm(e.nom))), ms = t.ctr.map(r => MODELES.find(m => m.cat === t.cat && r.test(norm(m.libelle)))).filter(Boolean);
+          return `<div class="grp-ligne asst-type" data-t="${i}">
+            <input type="checkbox" id="asst${i}" data-type>
+            <label for="asst${i}" class="asst-nom"><b>${esc(t.nom)}</b><small class="aide">${la.length ? `Déjà enregistré : ${esc(la.map(e => e.nom).join(', '))}` : esc(ms.map(m => `${m.libelle}, ${perio(m.v, m.u).toLowerCase()}`).join(' · '))}</small></label>
+            <div class="grp-detail" hidden>
+              <label>Nom<input type="text" data-nom value="${esc(t.nom)}" maxlength="150"></label>
+              <label>Emplacement<input type="text" data-lieu placeholder="${esc(t.lieu)}" maxlength="150"></label>
+              ${ms.map(m => `<div class="asst-ctr" data-m="${MODELES.indexOf(m)}">
+                <label class="case"><input type="checkbox" data-ctr checked> ${esc(m.libelle)}</label>
+                <div class="asst-champs"><div class="deux"><label>Tous les<input type="number" min="1" max="120" value="${m.v}"></label>
+                  <label>&nbsp;<select aria-label="Unité">${[['jour','jour(s)'],['semaine','semaine(s)'],['mois','mois'],['an','an(s)']].map(([k, l]) => `<option value="${k}" ${k === m.u ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+                <label>Dernier contrôle réalisé<input type="date" data-dernier max="${aujourdhui()}"></label>
+                <p class="aide asst-suite"></p></div></div>`).join('')}
+            </div></div>`; }).join('')}</div>
+        <p class="aide">Périodicités <b>indicatives</b> : vérifiez-les selon la réglementation applicable au bâtiment et les préconisations du fabricant.</p>
+        <div class="boutons asst-pied"><button class="principal" type="submit" disabled>Cochez au moins un équipement</button></div>
+      </form>`);
+  },
+  asstMaj(){
+    const form = $('.feuille form[data-site]'); if (!form || form._lignes) return;
+    let nE = 0, nC = 0;
+    form.querySelectorAll('.asst-type').forEach(l => {
+      const ok = l.querySelector('[data-type]').checked;
+      l.querySelector('.grp-detail').hidden = !ok; if (ok) nE++;
+      l.querySelectorAll('.asst-ctr').forEach(c => {
+        const on = c.querySelector('[data-ctr]').checked, der = c.querySelector('[data-dernier]').value, v = Number(c.querySelector('input[type=number]').value);
+        c.querySelector('.asst-champs').hidden = !on; if (ok && on) nC++;
+        c.querySelector('.asst-suite').textContent = der && v > 0 ? texteSuivante(dateSuivante(der, v, c.querySelector('select').value)) : 'Sans date : le contrôle apparaîtra « à planifier ».';
+      });
+    });
+    const b = form.querySelector('button[type=submit]'); b.disabled = !nE;
+    b.textContent = nE ? `Créer ${nE} équipement${nE > 1 ? 's' : ''} et ${nC} contrôle${nC > 1 ? 's' : ''}` : 'Cochez au moins un équipement';
+  },
+  async creerAssistant(ev){
+    ev.preventDefault();
+    const form = ev.target, b = form.querySelector('button[type=submit]'), siteId = form.dataset.site;
+    if (b.disabled) return;
+    /* Réponse perdue : on vérifie que toutes les lignes existent avant de conclure à un échec */
+    const inserer = async (table, rows) => {
+      if (!rows.length) return;
+      const { error } = await sb.from(table).insert(rows); if (!error) return;
+      const v = await sb.from(table).select('id').in('id', rows.map(r => r.id));
+      if (v.error || (v.data || []).length !== rows.length) throw error;
+    };
+    b.disabled = true;
+    try {
+      let L = form._lignes;
+      if (!L){
+        const eq = [], pl = [], dbl = [];
+        for (const l of form.querySelectorAll('.asst-type')){
+          if (!l.querySelector('[data-type]').checked) continue;
+          const t = EQUIP_TYPES[l.dataset.t], nom = l.querySelector('[data-nom]').value.trim(), lieu = vide(l.querySelector('[data-lieu]').value.trim()), id = nouvelId();
+          if (!nom) throw new Error(`« ${t.nom} » : le nom est vide.`);
+          dbl.push(...doublonsPossibles(nom, siteId, lieu).map(x => x.nom));
+          eq.push({ id, site_id:siteId, nom, categorie:t.cat, localisation:lieu });
+          for (const c of l.querySelectorAll('.asst-ctr')){
+            if (!c.querySelector('[data-ctr]').checked) continue;
+            const m = MODELES[c.dataset.m], v = Number(c.querySelector('input[type=number]').value), u = c.querySelector('select').value, der = c.querySelector('[data-dernier]').value;
+            if (!Number.isInteger(v) || v < 1 || v > 120) throw new Error(`« ${m.libelle} » : périodicité invalide.`);
+            if (der > aujourdhui()) throw new Error(`« ${m.libelle} » : le dernier contrôle est dans le futur.`);
+            pl.push({ id:nouvelId(), equipement_id:id, libelle:m.libelle, periodicite_valeur:v, periodicite_unite:u,
+              date_depart:der ? dateSuivante(der, v, u) : null, notes:der ? noteDernier(der) : null, rappel_jours:30, obligatoire:true });
+          }
+        }
+        if (dbl.length && !await confirmer(`Déjà enregistré dans ce bâtiment : « ${[...new Set(dbl)].join(' », « ')} ». Créer quand même un équipement supplémentaire ?`)){ b.disabled = false; return; }
+        L = { eq, pl };
+      }
+      b.textContent = 'Création…';
+      /* Identifiants fixés avant l'envoi et formulaire figé : une nouvelle tentative ne crée jamais de doublon */
+      form._lignes = L; form.querySelectorAll('input, select').forEach(x => x.disabled = true);
+      await inserer('equipements', L.eq);
+      await inserer('plans', L.pl);
+      toast(`${L.eq.length} équipement${L.eq.length > 1 ? 's' : ''} et ${L.pl.length} contrôle${L.pl.length > 1 ? 's' : ''} créé${L.eq.length + L.pl.length > 1 ? 's' : ''}`);
+      await recharger(); S.fbOnglet = 'equipements'; S.fbId = siteId; App.ficheBatiment(siteId);
+    } catch (err){
+      toast(traduire(err), true); b.disabled = false;
+      if (form._lignes) b.textContent = 'Réessayer'; else App.asstMaj();
+    }
+  },
   async proposerControles(eqId, apresCreation = false){
     if (!estAdmin()) return toast('Seul un administrateur crée les contrôles prévus.', true);
     const e = S.equipements.find(x => x.id === eqId); if (!e) return;
@@ -5220,10 +5395,11 @@ const App = {
             <input type="checkbox" ${existe ? 'disabled' : modelePreCoche(m, e, modeles.length) ? 'checked' : ''} aria-label="Créer ${esc(m.libelle)}">
             <div>${existe ? `<b>${esc(m.libelle)}</b><br><small class="aide">Déjà prévu pour cet équipement</small>` : `<input type="text" value="${esc(m.libelle)}" aria-label="Intitulé" maxlength="150">`}</div>
             ${existe ? '' : `<div class="grp-detail"><div class="deux"><label>Tous les<input type="number" min="1" max="120" value="${m.v}" aria-label="Périodicité"></label>
-              <label>&nbsp;<select aria-label="Unité">${[['jour','jour(s)'],['semaine','semaine(s)'],['mois','mois'],['an','an(s)']].map(([k, l]) => opt(k, l, m.u)).join('')}</select></label></div></div>`}
+              <label>&nbsp;<select aria-label="Unité">${[['jour','jour(s)'],['semaine','semaine(s)'],['mois','mois'],['an','an(s)']].map(([k, l]) => opt(k, l, m.u)).join('')}</select></label></div>
+              <label>Dernier contrôle réalisé<input type="date" data-dernier max="${aujourdhui()}"></label></div>`}
           </div>`; }).join('')}</div>
-        <label style="margin-top:12px">Date du premier contrôle attendu (facultatif)<input type="date" name="date_depart">
-          <span class="aide">Sans date ni contrôle enregistré, les contrôles apparaîtront « à planifier ».</span></label>
+        <label style="margin-top:12px">Prochaine échéance, si le dernier contrôle est inconnu<input type="date" name="date_depart">
+          <span class="aide">Facultatif. Sans aucune date, les contrôles apparaîtront « à planifier ».</span></label>
         <label>Prestataire (facultatif, commun)<input name="prestataire"></label>
         <div class="boutons"><button class="principal" type="submit">Créer les contrôles cochés</button></div>
         <button type="button" class="lien" onclick="App.fiche('${eqId}')">${apresCreation ? 'Ignorer pour le moment' : 'Annuler'}</button>
@@ -5240,8 +5416,10 @@ const App = {
         const libelle = l.querySelector('input[type=text]').value.trim(), v = Number(l.querySelector('input[type=number]').value), u = l.querySelector('select').value;
         if (!libelle) throw new Error('Un intitulé de contrôle est vide.');
         if (!Number.isInteger(v) || v < 1 || v > 120) throw new Error(`« ${libelle} » : périodicité invalide.`);
+        const der = l.querySelector('[data-dernier]').value;
+        if (der > aujourdhui()) throw new Error(`« ${libelle} » : le dernier contrôle est dans le futur.`);
         return { id:ids[l.dataset.i] ??= nouvelId(), equipement_id:eqId, libelle, periodicite_valeur:v, periodicite_unite:u,
-          date_depart:vide(form.date_depart.value), prestataire:vide(form.prestataire.value.trim()), rappel_jours:30, obligatoire:true };
+          date_depart:der ? dateSuivante(der, v, u) : vide(form.date_depart.value), notes:der ? noteDernier(der) : null, prestataire:vide(form.prestataire.value.trim()), rappel_jours:30, obligatoire:true };
       });
       b.disabled = true; b.textContent = 'Création…';
       const { error } = await sb.from('plans').insert(rows);                       // une seule opération : tout ou rien
