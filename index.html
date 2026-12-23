@@ -127,6 +127,25 @@ table.synth tfoot td{font-weight:700}
 .asst-type .grp-detail[hidden],.asst-champs[hidden]{display:none}
 .asst-ctr{border-top:1px solid var(--ligne);padding-top:8px}
 .asst-suite{margin:4px 0 0}
+.bloc-ronde{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.bloc-ronde small{display:block}
+.bloc-ronde button{flex:none}
+.jeu{border-left:6px solid var(--ligne)}
+.jeu.e-ras,.jeu.e-connu{border-left-color:var(--ok)}
+.jeu.e-probleme{border-left-color:var(--retard)}
+.jeu .deja{margin:4px 0 0}
+.choix-ronde{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.choix-ronde button{min-height:52px;border-radius:8px;border:1px solid var(--ligne);background:var(--carte);color:var(--texte);font-weight:700;cursor:pointer}
+.choix-ronde .actif.r-ras,.choix-ronde .actif.r-connu{background:var(--ok-fond);border-color:var(--ok);color:var(--ok)}
+.choix-ronde .actif.r-probleme{background:var(--retard-fond);border-color:var(--retard);color:var(--retard)}
+.jeu-detail{display:grid;gap:10px;margin-top:12px}
+.photos-ronde{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.photo-ronde{position:relative;width:72px;height:72px}
+.photo-ronde img{width:100%;height:100%;object-fit:cover;border-radius:8px}
+.photo-ronde button{position:absolute;top:-6px;right:-6px;width:30px;height:30px;border-radius:50%;border:1px solid var(--ligne);background:var(--carte);color:var(--texte);cursor:pointer}
+.ajout-photo{position:relative;display:flex;align-items:center;min-height:48px;padding:0 14px;border:1px dashed var(--accent);border-radius:8px;color:var(--accent);font-weight:700;cursor:pointer;overflow:hidden}
+.ajout-photo input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.pied-ronde{position:sticky;bottom:calc(66px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--carte);border:1px solid var(--ligne);border-radius:var(--rayon);padding:10px 12px;font-weight:700;z-index:3}
 .a-completer{border-color:var(--bientot);margin-top:10px}
 .a-completer p{margin:6px 0 0}
 .a-completer small{display:block}
@@ -1681,6 +1700,18 @@ async function rejouer(item){
     const { error } = await sb.from('incidents').insert({ id:item.id, ...D });
     if (error && !(await verifierIncident(item.id))) throw error;
     if (fichiers.length && await envoyerFichiers(item.id, item.lot, fichiers, null, null, cibleIncident('photo_signalement'))) throw new Error(fichiers.find(x => x.etat === 'erreur')?.message || "Photos non envoyées");
+  } else if (item.type === 'ronde'){
+    /* Chaque étape vérifie si elle est déjà faite : un envoi interrompu reprend sans rien dupliquer */
+    const { error } = await sb.from('controles').insert({ id:item.id, plan_id:D.planId, date_realisation:D.date, intervenant:D.intervenant, resultat:D.resultat, observations:D.observations, mesures:D.mesures });
+    if (error && !(await verifierControle(item.id, D.planId))) throw error;
+    for (const { photos, ...inc } of D.incidents){
+      const r = await sb.from('incidents').insert(inc);
+      if (r.error && !(await verifierIncident(inc.id))) throw r.error;
+      const l = await sb.from('incident_controles').insert({ incident_id:inc.id, controle_id:item.id });
+      if (l.error && l.error.code !== '23505') throw l.error;
+      const fs = photos.map((n, i) => ({ ...fichiers[n], i }));
+      if (fs.length && await envoyerFichiers(inc.id, item.lot, fs, null, null, cibleIncident('photo_signalement'))) throw new Error(fs.find(x => x.etat === 'erreur')?.message || 'Photos non envoyées');
+    }
   } else if (item.type === 'levee'){
     await q(sb.from('controles').update({ reserve_levee:true, date_levee:D.date_levee, ...(D.commentaire ? { commentaire_levee:D.commentaire } : {}) }).eq('id', D.controleId));
   }
@@ -1776,7 +1807,7 @@ async function rendre(){
   v.classList.toggle('large', S.vue === 'accueil');
   if (S.vue === 'accueil'){ if (!S.tdbReserves) v.innerHTML = '<p class="chargement">Chargement du tableau de bord…</p>'; await chargerReservesTdb(); v.innerHTML = vueAccueil(); }
   if (S.vue === 'echeances'){ if (S.cal?.vue === 'calendrier') v.innerHTML = vueCalendrier(); else { v.innerHTML = vueEcheances(); majEcheances(); } }
-  if (S.vue === 'equipements'){ if (S.eqVue === 'tournee'){ v.innerHTML = vueTournee(); restaurerTournee(); } else if (S.eqVue === 'deci'){ v.innerHTML = vueDeci(); initCarteDeci(); } else if (S.eqVue === 'epi') v.innerHTML = vueEpi(); else v.innerHTML = vueEquipements(); }
+  if (S.vue === 'equipements'){ if (S.eqVue === 'ronde' && S.ronde) v.innerHTML = vueRonde(); else if (S.eqVue === 'tournee'){ v.innerHTML = vueTournee(); restaurerTournee(); } else if (S.eqVue === 'deci'){ v.innerHTML = vueDeci(); initCarteDeci(); } else if (S.eqVue === 'epi') v.innerHTML = vueEpi(); else v.innerHTML = vueEquipements(); }
   if (S.vue === 'reserves')  { v.innerHTML = '<p class="chargement">Chargement…</p>'; v.innerHTML = await vueReserves(); }
   if (S.vue === 'plus')      { v.innerHTML = '<p class="chargement">Chargement…</p>'; v.innerHTML = await vuePlus(); }
   if (S.vue === 'incidents'){
@@ -2207,6 +2238,13 @@ function vueAccueil(){
     const indispo = listePei().filter(x => x.p.disponibilite === 'indisponible');
     if (indispo.length) h += `<div class="bloc" style="border-color:var(--retard)"><p class="alerte">${indispo.length} point${indispo.length > 1 ? 's' : ''} d'eau incendie indisponible${indispo.length > 1 ? 's' : ''}${indispo.some(x => !x.p.signale_sdis) ? ', dont ' + indispo.filter(x => !x.p.signale_sdis).length + ' non signalé' + (indispo.filter(x => !x.p.signale_sdis).length > 1 ? 's' : '') + ' au SDIS' : ''}</p>
       <div class="actions">${indispo.map(x => `<button class="petit secondaire" onclick="App.fiche('${x.e.id}')">${esc(nomPei(x))}</button>`).join('')}<button class="petit secondaire" onclick="App.vueEq('deci');App.aller('equipements')">Voir la carte</button></div></div>`;
+  }
+  // Rondes des aires de jeux à faire
+  if (peutSaisir()) for (const a of airesJeux()){
+    const pl = planRonde(a.id), st = pl && statut(pl);
+    if (!pl || st === 'ok' || (F.site && F.site !== a.id)) continue;
+    h += `<div class="bloc" style="border-color:var(--${st === 'retard' ? 'retard' : 'bientot'})"><p class="${st === 'retard' ? 'alerte' : 'meta'}" style="font-weight:700">Ronde à faire : ${esc(a.nom)}</p>
+      <p class="aide" style="margin:0">${esc(delai(pl))}</p><div class="actions"><button class="petit" onclick="App.ouvrirRonde('${a.id}')">Faire la ronde</button></div></div>`;
   }
   // EPI des agents à renouveler
   if (epiPret() && !F.site){
@@ -2937,6 +2975,7 @@ function vueEquipements(){
     if (!siteActif(s) && !S.voirArchives) continue;
     const eq = S.equipements.filter(e => e.site_id === s.id && (S.voirArchives || !archive(e)));
     h += `<h2>${esc(s.nom)}${siteActif(s) ? '' : ' <span class="etiquette s-aucun">Site archivé</span>'}</h2><button class="lien" style="margin:-4px 0 6px" onclick="App.ficheBatiment('${s.id}')">Fiche du bâtiment ›</button>`;
+    if (siteActif(s)) h += blocRonde(s.id);
     if (!eq.length){ h += `<p class="vide">Aucun équipement ${S.voirArchives ? 'enregistré' : 'en service'}.</p>${estAdmin() && siteActif(s) && siteBatiment(s.id) ? `<button class="principal" style="width:100%" onclick="App.assistantBat('${s.id}')">Équiper ce bâtiment</button>` : ''}`; continue; }
     h += `<ul class="lignes">${eq.map(e => `<li tabindex="0" role="button" onclick="App.fiche('${e.id}')">
       <span class="pastille s-${archive(e) ? 'aucun' : pireStatut(e.id)}" aria-hidden="true"></span>
@@ -3167,6 +3206,7 @@ function listePei(){
 const nomPei = x => `${x.p.numero ? `N° ${x.p.numero}` : x.e.nom}`;
 function resumeMesures(m, p = {}){
   if (!m) return '';
+  if (m.ronde) return bilanRonde(m.ronde);
   const l = [];
   if (m.pression_statique_bar != null) l.push(`pression statique ${fmtNb(m.pression_statique_bar, 'bar')}`);
   if (m.debit_max_m3h != null) l.push(`débit max ${fmtNb(m.debit_max_m3h, 'm³/h')}`);
@@ -3712,6 +3752,62 @@ function restaurerTournee(){
   }
 }
 
+/* ---------- Ronde de surveillance des aires de jeux ----------
+   Un seul équipement « Ronde de surveillance » par aire porte l'inspection visuelle périodique : une ligne d'échéance par aire, pas une par jeu.
+   Une ronde = un contrôle (détail par jeu dans controles.mesures.ronde) + un incident relié par problème nouveau.
+   Le brouillon (photos comprises) est gardé sur le téléphone ; l'envoi passe par la file hors connexion, avec des identifiants fixés dès le départ. */
+const NOM_RONDE = 'Ronde de surveillance';
+const estRonde = nom => norm(nom).trim().startsWith('ronde de surveillance');
+const planRonde = siteId => S.echeances.find(e => e.site_id === siteId && estRonde(e.equipement));
+const jeuxSite = siteId => S.equipements.filter(e => e.site_id === siteId && e.actif && norm(e.categorie).trim() === 'aire de jeux' && !estRonde(e.nom));
+const airesJeux = () => sitesActifs().filter(x => jeuxSite(x.id).length);
+const incidentsJeu = id => (S.incidents || []).filter(i => i.equipement_id === id && ouvert(i));
+const cleRonde = siteId => 'ronde-' + siteId;
+let rondeEcriture = Promise.resolve();
+function garderRonde(){                                  // écritures l'une après l'autre : la dernière saisie gagne toujours
+  const R = S.ronde; if (!R) return;
+  const copie = { ...R, jeux:Object.fromEntries(Object.entries(R.jeux).map(([k, v]) => [k, { ...v, photos:[...(v.photos || [])] }])) };
+  rondeEcriture = rondeEcriture.then(() => IDB.mettre('instantane', copie, cleRonde(R.siteId))).catch(() => {});
+}
+function oublierRonde(siteId){ rondeEcriture = rondeEcriture.then(() => IDB.suppr('instantane', cleRonde(siteId))).catch(() => {}); return rondeEcriture; }
+const bilanRonde = m => { const j = m.jeux || [], n = e => j.filter(x => x.etat === e).length, p = n('probleme'), c = n('connu');
+  return `${j.length} jeu${j.length > 1 ? 'x' : ''} vérifié${j.length > 1 ? 's' : ''}, ${p ? `${p} problème${p > 1 ? 's' : ''} signalé${p > 1 ? 's' : ''}` : 'aucun nouveau problème'}${c ? `, ${c} déjà signalé${c > 1 ? 's' : ''}` : ''}`; };
+function blocRonde(siteId){
+  if (!jeuxSite(siteId).length) return '';
+  const pl = planRonde(siteId);
+  if (!pl) return estAdmin() ? `<button class="secondaire" style="width:100%;margin-bottom:8px" onclick="App.formRonde('${siteId}')">Mettre en place la ronde de surveillance</button>` : '';
+  return `<div class="bloc bloc-ronde"><div><b>Ronde de surveillance</b><small class="aide">${pl.dernier_controle ? `Dernière le ${fmt(pl.dernier_controle)}` : 'Aucune ronde enregistrée'} · ${delai(pl).toLowerCase()}</small></div>
+    ${peutSaisir() ? `<button class="principal petit" onclick="App.ouvrirRonde('${siteId}')">Faire la ronde</button>` : ''}</div>`;
+}
+function carteRonde(e, i){
+  const J = S.ronde.jeux[e.id] || {}, inc = incidentsJeu(e.id), b = (k, l) => `<button type="button" class="r-${k} ${J.etat === k ? 'actif' : ''}" aria-pressed="${J.etat === k}" onclick="App.etatRonde('${e.id}','${k}')">${l}</button>`;
+  return `<div class="bloc jeu e-${J.etat || 'vide'}" id="jeu-${e.id}">
+    <b>${i + 1}. ${esc(e.nom)}</b>${e.localisation ? `<p class="sous">${esc(e.localisation)}</p>` : ''}
+    ${inc.length ? `<p class="aide deja">Déjà signalé : ${esc(inc.map(x => x.titre).join(' ; '))}</p>` : ''}
+    <div class="choix-ronde">${inc.length ? b('connu', 'Rien de nouveau') : b('ras', 'RAS')}${b('probleme', inc.length ? 'Nouveau problème' : 'Problème')}</div>
+    ${J.etat === 'probleme' ? `<div class="jeu-detail">
+      <label>Que constatez-vous ?<textarea rows="2" maxlength="1000" oninput="App.texteRonde('${e.id}', this.value)" placeholder="Planche cassée, vis qui dépasse…">${esc(J.texte)}</textarea></label>
+      <label class="case"><input type="checkbox" ${J.danger ? 'checked' : ''} onchange="App.dangerRonde('${e.id}', this.checked)"> Dangereux : ne doit plus être utilisé</label>
+      ${J.danger ? `<p class="alerte" style="margin:0">Interdisez l'accès au jeu tout de suite (rubalise, affichage) et prévenez la mairie par téléphone. L'application n'appelle personne.</p>` : ''}
+      <div class="photos-ronde">${(J.photos || []).map((f, n) => `<span class="photo-ronde"><img src="${App.urlPhotoRonde(f)}" alt="Photo ${n + 1}"><button type="button" aria-label="Retirer la photo ${n + 1}" onclick="App.retirerPhotoRonde('${e.id}',${n})">✕</button></span>`).join('')}
+        <label class="ajout-photo">${(J.photos || []).length ? 'Autre photo' : 'Ajouter une photo'}<input type="file" accept="image/*" multiple onchange="App.photoRonde('${e.id}', this)"></label></div></div>` : ''}</div>`;
+}
+const piedRonde = () => { const l = jeuxSite(S.ronde.siteId), n = l.filter(e => S.ronde.jeux[e.id]?.etat).length;
+  return `<span>${n} / ${l.length} vérifiés</span><button class="principal" ${S.ronde.envoi ? 'disabled' : ''} onclick="App.finRonde()">${S.ronde.envoi ? 'Enregistrement…' : n < l.length ? 'Aller au suivant' : 'Terminer la ronde'}</button>`; };
+function vueRonde(){
+  const R = S.ronde, site = S.sites.find(x => x.id === R.siteId);
+  return `<div class="entete-vue"><h1>Ronde</h1><button class="secondaire petit" onclick="App.quitterRonde()">Quitter</button></div>
+    <p class="sous" style="margin:-4px 0 8px">${esc(site?.nom || '')}</p>
+    <details class="bloc"><summary><b>Que regarder ?</b></summary><ul class="aide" style="margin:8px 0 0;padding-left:18px">
+      <li>pièce cassée, manquante, desserrée ou très usée</li><li>vis, clou, écharde ou bord coupant qui dépasse</li><li>verre, déchets ou objets dangereux au sol</li>
+      <li>sol amortissant abîmé, tassé ou déplacé</li><li>dégradations, clôture, portillon et panneaux</li></ul>
+      <p class="aide" style="margin:8px 0 0">Ce contrôle visuel ne remplace pas la maintenance annuelle par le prestataire.</p></details>
+    <label style="margin-bottom:10px">Ronde faite par<input value="${esc(R.intervenant)}" maxlength="120" oninput="S.ronde.intervenant = this.value; garderRonde()"></label>
+    <div>${jeuxSite(R.siteId).map(carteRonde).join('')}</div>
+    <p class="aide">La saisie est gardée sur ce téléphone, même sans réseau, jusqu'à la fin de la ronde.</p>
+    <div class="pied-ronde" id="piedRonde">${piedRonde()}</div>`;
+}
+
 /* ---------- Import de la liste des points d'eau (fichier du SDIS) ---------- */
 /* Lambert 93 (EPSG:2154) vers latitude / longitude (GRS80 ≈ WGS84) */
 function lambert93(x, y){
@@ -3911,6 +4007,96 @@ Object.assign(AppDeci, {
   },
 
   /* Tournée */
+  /* ---------- Ronde des aires de jeux ---------- */
+  formRonde(siteId){
+    if (!estAdmin()) return;
+    const site = S.sites.find(x => x.id === siteId), n = jeuxSite(siteId).length;
+    ouvrir(tete('Ronde de surveillance') + `
+      <p class="sous" style="margin:-6px 0 10px">${esc(site?.nom)}</p>
+      <p class="aide">Les ${n} équipements de l'aire seront vérifiés un par un sur le téléphone. Une seule échéance est créée pour toute l'aire.</p>
+      <form data-eq="${nouvelId()}" data-plan="${nouvelId()}" onsubmit="App.creerRonde(event,'${siteId}')">
+        <div class="deux"><label>Tous les<input name="v" type="number" min="1" max="52" required value="3"></label>
+          <label>&nbsp;<select name="u"><option value="mois">mois</option><option value="semaine">semaine(s)</option></select></label></div>
+        <p class="aide">Une fois par trimestre par défaut. Fréquence à fixer par la commune selon la fréquentation et les préconisations du fabricant.</p>
+        <label>Première ronde<input name="date" type="date" required min="${aujourdhui()}" value="${aujourdhui()}"></label>
+        <div class="boutons"><button class="principal" type="submit">Mettre en place la ronde</button></div>
+      </form>`);
+  },
+  async creerRonde(ev, siteId){
+    ev.preventDefault();
+    const f = ev.target, b = f.querySelector('button[type=submit]');
+    if (planRonde(siteId)) return toast('La ronde existe déjà pour cette aire.', true);
+    b.disabled = true;
+    try {
+      await insererUneFois('equipements', { id:f.dataset.eq, site_id:siteId, nom:NOM_RONDE, categorie:'Aire de jeux', notes:"Support de la ronde visuelle de l'aire. Ne pas renommer." });
+      await insererUneFois('plans', { id:f.dataset.plan, equipement_id:f.dataset.eq, libelle:"Contrôle visuel de l'aire de jeux", periodicite_valeur:Number(f.v.value), periodicite_unite:f.u.value,
+        date_depart:f.date.value, rappel_jours:f.u.value === 'mois' ? 15 : 1, obligatoire:false });
+      fermer(); toast('Ronde mise en place'); await recharger();
+    } catch (err){ toast(traduire(err), true); b.disabled = false; }
+  },
+  async ouvrirRonde(siteId){
+    if (!peutSaisir()) return toast('Action non autorisée pour votre rôle.', true);
+    const pl = planRonde(siteId); if (!pl) return toast("La ronde n'est pas mise en place pour cette aire.", true);
+    fermer();
+    await rondeEcriture;
+    let R = await IDB.lire('instantane', cleRonde(siteId)).catch(() => null);
+    if (R && (R.auteur !== S.profil.id || R.planId !== pl.plan_id)) R = null;
+    if (R && R.date !== aujourdhui() && !await confirmer(`Une ronde commencée le ${fmt(R.date)} n'est pas terminée. La reprendre ? « Non » efface cette saisie et recommence à zéro.`)) R = null;
+    S.ronde = R || { id:nouvelId(), lot:nouvelId().slice(0, 8), siteId, planId:pl.plan_id, auteur:S.profil.id, date:aujourdhui(), intervenant:S.profil.nom || '', jeux:{} };
+    S.ronde.date = aujourdhui(); S.ronde.envoi = false;
+    S.eqVue = 'ronde'; S.vue = 'equipements'; window.scrollTo(0, 0); await rendre();
+  },
+  quitterRonde(){
+    const commence = Object.keys(S.ronde?.jeux || {}).length;
+    S.ronde = null; S.eqVue = 'batiments'; window.scrollTo(0, 0); rendre();
+    if (commence) toast('Ronde gardée sur ce téléphone : reprenez-la quand vous voulez.');
+  },
+  majJeu(id){
+    const l = jeuxSite(S.ronde.siteId), i = l.findIndex(e => e.id === id), z = $('#jeu-' + id);
+    if (z && i >= 0) z.outerHTML = carteRonde(l[i], i);
+    $('#piedRonde').innerHTML = piedRonde(); garderRonde();
+  },
+  etatRonde(id, etat){
+    if (S.ronde.envoi) return;
+    const J = S.ronde.jeux[id] ??= { incident:nouvelId() }; J.etat = etat; App.majJeu(id);
+    if (etat === 'probleme' && !J.texte) $(`#jeu-${id} textarea`)?.focus();
+  },
+  texteRonde(id, v){ S.ronde.jeux[id].texte = v; garderRonde(); },
+  dangerRonde(id, v){ S.ronde.jeux[id].danger = v; App.majJeu(id); },
+  async photoRonde(id, inp){
+    const R = S.ronde, J = R.jeux[id], fs = [...inp.files];
+    for (const f of fs){ if (!f.type.startsWith('image/')) { toast('Seules les photos sont acceptées ici.', true); continue; } (J.photos ??= []).push(await compresser(f)); }
+    if (S.ronde === R) App.majJeu(id);
+  },
+  retirerPhotoRonde(id, n){ S.ronde.jeux[id].photos.splice(n, 1); App.majJeu(id); },
+  urlPhotoRonde(f){ App._urls ??= new WeakMap(); if (!App._urls.has(f)) App._urls.set(f, URL.createObjectURL(f)); return App._urls.get(f); },
+  async finRonde(){
+    const R = S.ronde; if (!R || R.envoi) return;
+    const l = jeuxSite(R.siteId), montrer = (e, sel) => { const z = $('#jeu-' + e.id); z?.scrollIntoView({ block:'center', behavior:'smooth' }); if (sel) z?.querySelector(sel)?.focus({ preventScroll:true }); };
+    const reste = l.find(e => !R.jeux[e.id]?.etat); if (reste) return montrer(reste);
+    const flou = l.find(e => R.jeux[e.id].etat === 'probleme' && !(R.jeux[e.id].texte || '').trim());
+    if (flou){ montrer(flou, 'textarea'); return toast(`« ${flou.nom} » : décrivez le problème en quelques mots.`, true); }
+    const pb = l.filter(e => R.jeux[e.id].etat === 'probleme'), connus = l.filter(e => R.jeux[e.id].etat === 'connu'), danger = pb.some(e => R.jeux[e.id].danger);
+    R.envoi = true; $('#piedRonde').innerHTML = piedRonde();
+    const par = vide((R.intervenant || '').trim()), fichiers = [], date = aujourdhui();
+    const incidents = pb.map(e => { const J = R.jeux[e.id], t = J.texte.trim(), titre = `${e.nom} : ${t.split('\n')[0]}`;
+      const photos = (J.photos || []).map(f => fichiers.push({ nom:f.name || 'photo.jpg', type:f.type, blob:f }) - 1);
+      return { id:J.incident, site_id:R.siteId, equipement_id:e.id, titre:titre.length > 110 ? titre.slice(0, 109) + '…' : titre, description:`${t}\n\nConstaté pendant la ronde de surveillance.${J.danger ? ' Signalé comme dangereux.' : ''}`,
+        categorie:'espaces_exterieurs', priorite:J.danger ? 'urgente' : 'normale', date_signalement:date, signale_par:par, photos }; });
+    const obs = [...pb.map(e => `${e.nom} : ${R.jeux[e.id].texte.trim()}${R.jeux[e.id].danger ? ' (dangereux)' : ''}`), ...(connus.length ? [`Déjà signalé, rien de nouveau : ${connus.map(e => e.nom).join(', ')}`] : [])].join('\n');
+    const item = { id:R.id, type:'ronde', lot:R.lot, libelle:`Ronde : ${S.sites.find(x => x.id === R.siteId)?.nom || ''}`, fichiers,
+      donnees:{ planId:R.planId, date, intervenant:par, resultat:danger ? 'non_conforme' : pb.length ? 'reserves' : 'conforme', observations:vide(obs),
+        mesures:{ ronde:{ jeux:l.map(e => ({ id:e.id, nom:e.nom, etat:R.jeux[e.id].etat })) } }, incidents } };
+    try {
+      let enFile = true;
+      try { await enfiler(item); } catch { enFile = false; await rejouer(item); }      // stockage du téléphone indisponible : envoi direct
+      await oublierRonde(R.siteId);
+      S.ronde = null; S.eqVue = 'batiments'; window.scrollTo(0, 0); await rendre();
+      if (enFile) await App.synchroniser(); else await recharger();
+      const attente = enFile && (S.file || []).some(x => x.id === item.id);
+      toast(attente ? "Ronde gardée sur le téléphone : elle sera envoyée au retour du réseau." : `Ronde enregistrée : ${bilanRonde(item.donnees.mesures.ronde)}`);
+    } catch (err){ toast(traduire(err), true); R.envoi = false; if (S.ronde) $('#piedRonde').innerHTML = piedRonde(); }
+  },
   ouvrirTournee(){ S.tournee ??= { filtre:'echeance', pos:null, faits:{}, ids:{}, brouillons:{}, intervenant:'' }; S.eqVue = 'tournee'; S.vue = 'equipements'; window.scrollTo(0, 0); rendre(); },
   filtreTournee(k){ S.tournee.filtre = k; rendre(); },
   positionTournee(btn){
@@ -4669,7 +4855,7 @@ const App = {
         <p class="meta">${perio(p.periodicite_valeur, p.periodicite_unite)}${x ? `, ${delai(x).toLowerCase()}` : ''}
         ${p.prestataire ? `<br>${esc(p.prestataire)}${p.contact && peutSaisir() ? `, ${esc(p.contact)}` : ''}` : ''}</p>
         <div class="actions">
-          ${peutSaisir() && x ? `<button class="petit" onclick="App.saisir('${p.id}')">Enregistrer un contrôle</button>` : ''}
+          ${peutSaisir() && x ? `<button class="petit" onclick="App.saisir('${p.id}')">${estRonde(e.nom) ? 'Faire la ronde' : 'Enregistrer un contrôle'}</button>` : ''}
           ${estAdmin() ? `<button class="petit secondaire" onclick="App.formPlan('${e.id}','${p.id}')">Modifier</button>` : ''}
         </div></div>`;
     }
@@ -4863,6 +5049,7 @@ const App = {
   saisir(planId){
     const x = S.echeances.find(e => e.plan_id === planId);
     if (!x) return;
+    if (estRonde(x.equipement) && jeuxSite(x.site_id).length) return App.ouvrirRonde(x.site_id);
     ouvrir(tete('Enregistrer un contrôle') + `
       <p style="margin:-6px 0 14px"><b>${esc(x.libelle)}</b><br><span class="sous">${esc(x.equipement)}, ${esc(x.site)}</span></p>
       <form data-id="${nouvelId()}" onsubmit="App.enregistrerControle(event,'${planId}','${x.equipement_id}')">
@@ -5679,7 +5866,7 @@ const App = {
   },
   rendreGroupe(){
     const G = S.grp, opt = (v, l, sel) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(l)}</option>`;
-    const ech = S.echeances.filter(e => (!G.site || e.site_id === G.site));
+    const ech = S.echeances.filter(e => (!G.site || e.site_id === G.site) && !estRonde(e.equipement));   // la ronde se saisit jeu par jeu
     const libelles = [...new Set(ech.map(e => e.libelle))].sort((a, b) => a.localeCompare(b, 'fr'));
     const prests = [...new Set(ech.map(e => (e.prestataire || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
     const liste = ech.filter(e => (!G.libelle || e.libelle === G.libelle) && (!G.prestataire || (e.prestataire || '').trim() === G.prestataire))
