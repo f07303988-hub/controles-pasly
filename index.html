@@ -286,6 +286,11 @@ details.filtres summary span{color:var(--accent);margin-left:6px}
 dl.infos{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:.92rem}
 dl.infos dt{color:var(--doux)}
 dl.infos dd{margin:0}
+details.notice{margin:0 0 8px}
+details.notice summary{cursor:pointer;font-weight:700;min-height:32px;padding:4px 0}
+details.notice h3{margin:14px 0 6px;font-size:1rem}
+details.notice ol,details.notice ul{margin:8px 0;padding-left:22px}
+details.notice li{margin:0 0 6px}
 .plan{border-left:5px solid var(--c)}
 .plan-tete{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .badge{font-weight:700;color:var(--c);white-space:nowrap;font-size:.9rem}
@@ -406,6 +411,7 @@ fieldset.montant legend{padding:0 4px}
   .case{overflow:hidden}
   body.imprime #impression{display:block;color:#000;background:#fff;font:10.5pt/1.4 'Atkinson Hyperlegible',Arial,sans-serif}
   #impression h1{font-size:17pt;margin:0 0 4px} #impression h2{font-size:12.5pt;margin:14px 0 6px;page-break-after:avoid}
+  #impression h3{font-size:10.5pt;margin:9px 0 3px;page-break-after:avoid}
   #impression table{width:100%;border-collapse:collapse;margin-bottom:6px}
   #impression th,#impression td{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top;font-size:9pt}
   #impression .entete{border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
@@ -3010,6 +3016,75 @@ async function vueReserves(){
     </div>`).join('')}</div>`;
 }
 
+/* ---------- Notice d'utilisation (page Compte) : intégrée à la page, donc lisible sans réseau ----------
+   À relire quand un écran ou un bouton cité change de nom. adm = réservé aux administrateurs. */
+const NOTICE = [
+  { t:'Se repérer', h:`
+    <dl class="infos"><dt>Accueil</dt><dd>ce qui est en retard ou à prévoir</dd><dt>Échéances</dt><dd>retrouver un contrôle à faire et l'enregistrer</dd>
+      <dt>Équipements</dt><dd>bâtiments, points d'eau et EPI des agents</dd><dt>Réserves</dt><dd>défauts relevés lors des contrôles</dd><dt>Travaux</dt><dd>incidents et interventions</dd></dl>
+    <h3>Les étiquettes</h3>
+    <dl class="infos"><dt>En retard</dt><dd>la date du contrôle est dépassée</dd><dt>À planifier</dt><dd>aucune date n'est connue</dd><dt>À prévoir</dt><dd>le délai de rappel est atteint</dd><dt>À jour</dt><dd>rien à faire pour le moment</dd></dl>
+    <h3>Qui peut faire quoi</h3>
+    <ul><li><b>Lecture seule</b> : consulter.</li><li><b>Contributeur</b> : consulter, enregistrer des contrôles et des incidents, lever des réserves.</li>
+      <li><b>Administrateur</b> : tout ce qui précède, et créer les bâtiments, les équipements et les comptes.</li></ul>` },
+  { t:'Enregistrer un contrôle', h:`
+    <ol><li>Dans <b>Échéances</b>, retrouvez le contrôle avec la barre de recherche.</li><li>Appuyez sur <b>Enregistrer un contrôle</b>.</li>
+      <li>Vérifiez la date et indiquez l'intervenant (entreprise ou agent).</li><li>Choisissez le résultat : Conforme, Avec réserves ou Non conforme.</li>
+      <li>Notez vos observations.</li><li>Joignez le rapport en PDF ou en photo, puis validez.</li></ol>
+    <p>Le rapport peut être ajouté plus tard : ouvrez la fiche de l'équipement, puis <b>Ajouter un document</b> dans l'historique.</p>` },
+  { t:'Contrôler plusieurs équipements en une visite', h:`
+    <p>Exemple : l'entreprise entretient les 2 chaudières de l'école le même jour.</p>
+    <ol><li>Dans <b>Échéances</b>, appuyez sur <b>Contrôle groupé</b>.</li><li>Choisissez le bâtiment, le type de contrôle ou le prestataire.</li>
+      <li>Cochez les équipements vus pendant la visite et décochez les autres.</li><li>Changez le résultat des seuls équipements qui posent problème. Une observation est alors obligatoire.</li>
+      <li>Indiquez la date de la visite et l'intervenant.</li><li>Joignez le rapport commun une seule fois, puis enregistrez.</li></ol>` },
+  { t:"Faire la ronde d'une aire de jeux", h:`
+    <ol><li>Dans <b>Équipements</b>, sous le nom de l'aire, appuyez sur <b>Faire la ronde</b>.</li><li>Indiquez qui fait la ronde.</li>
+      <li>Pour chaque jeu, choisissez <b>RAS</b> ou <b>Problème</b>. Si un défaut est déjà signalé, choisissez <b>Rien de nouveau</b> ou <b>Nouveau problème</b>.</li>
+      <li>En cas de problème, décrivez-le et ajoutez une photo.</li><li>Appuyez sur <b>Terminer la ronde</b>.</li></ol>
+    <p class="alerte">Jeu dangereux : cochez « Dangereux : ne doit plus être utilisé », interdisez tout de suite l'accès (rubalise, affichage) et prévenez la mairie par téléphone. L'application n'appelle personne.</p>
+    <p>La ronde ne remplace pas la maintenance annuelle du prestataire.</p>` },
+  { t:'Lever une réserve', h:`
+    <ol><li>Ouvrez l'onglet <b>Réserves</b>.</li><li>Une fois la réparation faite, appuyez sur <b>Lever la réserve</b>.</li>
+      <li>Indiquez la date et, si possible, un commentaire (travaux réalisés, numéro de facture).</li></ol>
+    <p>Ne levez une réserve que lorsque le défaut est réellement réparé.</p>` },
+  { t:'Signaler et suivre un incident', h:`
+    <p class="alerte">En cas de danger immédiat, appelez d'abord les secours ou la mairie. L'application ne remplace pas un appel.</p>
+    <ol><li>Ouvrez l'onglet <b>Travaux</b>, puis <b>Incidents</b>.</li><li>Appuyez sur <b>Signaler</b>.</li>
+      <li>Choisissez le bâtiment, donnez un titre court et décrivez le problème.</li><li>Choisissez la priorité et ajoutez une photo, puis validez.</li></ol>
+    <p>Ouvrez ensuite l'incident pour changer son statut, ou appuyez sur <b>Créer une intervention pour cet incident</b> pour suivre le devis, les dates et les factures.</p>
+    <p>Les signalements du téléphone d'astreinte arrivent dans <b>Travaux</b>, puis <b>Astreinte</b> : un contributeur ou un administrateur les valide ou les écarte.</p>` },
+  { t:"Contrôler les points d'eau incendie", h:`
+    <ol><li>Dans <b>Équipements</b>, ouvrez <b>Points d'eau</b>.</li><li>Appuyez sur <b>Tournée de contrôle</b>.</li>
+      <li>Indiquez l'intervenant. <b>Trier depuis ma position</b> propose un ordre de passage.</li><li>À chaque point d'eau, saisissez les mesures et le résultat, puis enregistrez.</li>
+      <li>Appuyez sur <b>Terminer</b> à la fin de la tournée.</li></ol>
+    <p class="alerte">Point d'eau inutilisable : signalez-le sans délai au SDIS (18), puis confirmez par écrit. Notez ensuite son indisponibilité avec le bouton « Disponibilité » de sa fiche. Signalez aussi son retour en service.</p>` },
+  { t:'Suivre les EPI des agents', h:`
+    <ol><li>Dans <b>Équipements</b>, ouvrez <b>EPI agents</b>.</li><li>Sur la carte de l'agent, appuyez sur <b>Remettre un EPI</b>.</li>
+      <li>Pour remplacer un EPI usé, ouvrez-le et appuyez sur <b>Renouveler</b>.</li></ol>
+    <p>Les durées de vie affichées sont indicatives : la notice du fabricant fait foi.</p>` },
+  { t:"Tenir le registre de sécurité", h:`
+    <ol><li>Dans <b>Équipements</b>, appuyez sur <b>Fiche du bâtiment</b>.</li><li>Ouvrez <b>Sécurité ERP</b> et renseignez la fiche.</li>
+      <li>Enregistrez les visites de la commission, puis les exercices d'évacuation.</li><li>Appuyez sur <b>Imprimer le registre</b> pour préparer une visite.</li></ol>
+    <p>Ce document est un extrait : il ne remplace pas les procès-verbaux originaux.</p>` },
+  { t:"Ajouter les équipements d'un bâtiment", adm:true, h:`
+    <ol><li>Dans <b>Équipements</b>, sous le nom du bâtiment, appuyez sur <b>Équiper ce bâtiment</b>. S'il contient déjà des équipements, passez par <b>Fiche du bâtiment</b>, onglet <b>Équipements et contrôles</b>, puis <b>Ajouter des équipements courants</b>.</li>
+      <li>Cochez ce qui existe et précisez l'emplacement.</li><li>Vérifiez la périodicité proposée et indiquez la date du dernier contrôle, si vous la connaissez.</li><li>Validez.</li></ol>
+    <p>Les périodicités proposées sont indicatives : vérifiez-les selon la réglementation et les préconisations du fabricant.</p>` },
+  { t:'Gérer les comptes et les sauvegardes', adm:true, h:`
+    <p>Dans la page <b>Compte</b>, partie <b>Utilisateurs</b> :</p>
+    <ul><li><b>Nouvelle personne</b> : saisissez son nom, son e-mail et son rôle, puis transmettez-lui le mot de passe affiché.</li><li><b>Départ</b> : appuyez sur <b>Désactiver</b>. L'historique est conservé.</li>
+      <li><b>Téléphone perdu ou volé</b> : appuyez sur <b>Téléphone perdu</b>. Tous les appareils du compte sont déconnectés et un nouveau mot de passe est créé.</li></ul>
+    <p>Une copie des données est enregistrée le 1er de chaque mois et conservée 12 mois (<b>Sauvegardes automatiques</b>). Elle ne contient ni les fichiers PDF, ni les photos, ni les comptes : gardez les rapports originaux en mairie.</p>` },
+  { t:'En cas de problème', h:`
+    <ul><li><b>Pas de réseau</b> : contrôles simples, rondes, tournées, incidents et levées de réserve restent sur le téléphone et partent au retour du réseau. Le contrôle groupé demande une connexion.</li>
+      <li><b>Une saisie semble absente</b> : appuyez sur Actualiser, en haut à droite, et vérifiez le bandeau des saisies en attente d'envoi.</li>
+      <li><b>Le rapport n'est pas parti</b> : le contrôle est déjà enregistré. Appuyez sur « Reprendre l'envoi » ou ajoutez le document plus tard.</li>
+      <li><b>Contrôle enregistré par erreur</b> : un administrateur peut le supprimer depuis la fiche de l'équipement.</li>
+      <li><b>Un bouton n'apparaît pas</b> : votre rôle ne le permet sans doute pas. Voyez avec un administrateur.</li></ul>
+    <p>Tant que des saisies sont en attente d'envoi, ne videz pas les données du navigateur : elles seraient perdues.</p>` },
+];
+const noticeVisible = () => NOTICE.filter(x => !x.adm || estAdmin());
+
 /* ---------- Vue : compte et administration ---------- */
 async function vuePlus(){
   const p = S.profil;
@@ -3022,6 +3097,11 @@ async function vuePlus(){
       <button class="secondaire petit" type="button" onclick="App.changerMdp()">Changer le mot de passe</button>
       <button class="danger petit" type="button" onclick="App.deconnexion()">Se déconnecter</button></div>
     </form>
+  </div>
+  <h2>Aide</h2>
+  <div class="bloc pile">
+    <button class="principal" onclick="App.notice()">Notice d'utilisation</button>
+    <p class="aide" style="margin:0">Les gestes courants, étape par étape. Lisible sans réseau.</p>
   </div>
   <h2>Exports</h2>
   <div class="bloc pile">
@@ -3619,6 +3699,20 @@ const AppDeci = {
     } catch (err){ toast(traduire(err), true); b.disabled = false; }
   },
 
+  notice(){
+    ouvrir(tete("Notice d'utilisation") + `<p class="aide" style="margin:-6px 0 10px">Appuyez sur un sujet pour l'ouvrir.</p>
+      ${noticeVisible().map(x => `<details class="bloc notice"><summary>${x.t}${x.adm ? ' <small class="aide">(administrateur)</small>' : ''}</summary>${x.h}</details>`).join('')}
+      <button class="secondaire" style="width:100%;margin-top:8px" onclick="App.imprimerNotice()">Imprimer la notice</button>`);
+  },
+  imprimerNotice(){
+    fermer();
+    $('#impression').innerHTML = `<div class="entete"><h1>Contrôles périodiques : notice d'utilisation</h1><p>Commune de Pasly, éditée le ${fmt(aujourdhui())}</p></div>`
+      + noticeVisible().map(x => `<h2>${x.t}</h2>${x.h}`).join('');
+    document.body.classList.add('imprime');
+    const fin = () => { document.body.classList.remove('imprime'); $('#impression').innerHTML = ''; window.removeEventListener('afterprint', fin); };
+    window.addEventListener('afterprint', fin);
+    window.print();
+  },
   menuExportDeci(){
     ouvrir(tete("Exporter les points d'eau") + `<div class="liste">
       <button class="principal" onclick="App.imprimerDeci()">Imprimer l'inventaire (PDF)</button>
