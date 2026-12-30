@@ -4671,7 +4671,7 @@ const AppEpi = {
           <span class="aide">Inscrite sur l'équipement (casque, harnais) : la durée de vie se compte depuis cette date.</span></label>
         <label>Date de renouvellement<input type="date" name="date_renouvellement" value="${d.date_renouvellement || ''}">
           <span class="aide">Laissez vide pour la date calculée ci-dessus.</span></label>
-        <div class="deux"><label>Coût TTC (€)<input name="cout_ttc" inputmode="decimal" value="${d.cout_ttc ?? ''}"></label>
+        <div class="deux"><label>Coût HT (€)<input name="cout_ht" inputmode="decimal" value="${d.cout_ht == null ? '' : String(d.cout_ht).replace('.', ',')}">${id && d.cout_ht == null && d.cout_ttc != null && voitFinances() ? `<span class="aide">Saisi auparavant en TTC : ${fmtNb(d.cout_ttc, '€')}. Le montant HT le remplacera.</span>` : ''}</label>
           <label>Remis par<input name="remis_par" value="${esc(d.remis_par)}"></label></div>
         ${id ? `<label>Statut<select name="statut" onchange="this.form.querySelector('[data-fin]').hidden = this.value === 'en_service'">${Object.entries(STATUTS_EPI).map(([k, l]) => `<option value="${k}" ${k === d.statut ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <div class="deux" data-fin ${d.statut === 'en_service' ? 'hidden' : ''}><label>Depuis le<input type="date" name="date_fin" value="${d.date_fin || ''}" max="${aujourdhui()}"></label>
@@ -4701,7 +4701,8 @@ const AppEpi = {
       if (!Number.isInteger(qte) || qte < 1 || qte > 20) throw new Error('Quantité : nombre entier de 1 à 20.');
       const d = { agent_id:f.get('agent_id'), article_id:f.get('article_id'), date_perception:f.get('date_perception'), quantite:qte, taille:t('taille'),
         marque_modele:t('marque_modele'), date_fabrication:t('date_fabrication'), date_renouvellement:t('date_renouvellement'),
-        cout_ttc:nombre(f.get('cout_ttc'), 'Coût', 100000), remis_par:t('remis_par'), notes:t('notes') };
+        cout_ht:nombre(f.get('cout_ht'), 'Coût HT', 100000), remis_par:t('remis_par'), notes:t('notes') };
+      if (d.cout_ht != null) d.cout_ttc = null;                      // le HT remplace l'ancienne saisie TTC
       if (articleEpi(d.article_id)?.base_duree !== 'fabrication') d.date_fabrication = null;
       if (d.date_fabrication && d.date_fabrication > d.date_perception) throw new Error('La date de fabrication ne peut pas suivre la date de perception.');
       if (d.date_renouvellement && d.date_renouvellement <= d.date_perception) throw new Error('La date de renouvellement doit suivre la date de perception.');
@@ -4731,7 +4732,8 @@ const AppEpi = {
     const infos = [['Agent', nomAgent(agentEpi(d.agent_id))], ['Perçu le', fmt(d.date_perception)], ['Quantité', d.quantite], ['Taille', d.taille],
       ['Marque, modèle', d.marque_modele], ['Norme', art?.norme], ['Fabriqué le', d.date_fabrication ? fmt(d.date_fabrication) : null],
       ['Renouvellement', ech ? fmt(ech) + (d.date_renouvellement ? ' (saisi)' : '') : "à l'usure"],
-      ['Coût TTC', d.cout_ttc != null && voitFinances() ? fmtNb(d.cout_ttc, '€') : null], ['Remis par', d.remis_par],
+      ['Coût HT', d.cout_ht != null && voitFinances() ? fmtNb(d.cout_ht, '€') : null],
+      ['Coût TTC', d.cout_ht == null && d.cout_ttc != null && voitFinances() ? fmtNb(d.cout_ttc, '€') : null], ['Remis par', d.remis_par],
       ['Statut', STATUTS_EPI[d.statut] + (d.date_fin ? ` le ${fmt(d.date_fin)}` : '') + (d.motif_fin ? ` : ${d.motif_fin}` : '')], ['Notes', d.notes]].filter(x => x[1] != null && x[1] !== '');
     ouvrir(tete(esc(art?.libelle || 'EPI')) + `<div class="bloc">${k ? `<div class="plan-tete"><span></span>${etiquetteEpi(k)}</div>` : ''}
       <dl class="infos">${infos.map(([a, v]) => `<dt>${a}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
@@ -4807,13 +4809,14 @@ const AppEpi = {
     window.print();
   },
   csvEpi(){
-    const c = celluleCSV, lignes = [['Agent','Fonction','Équipement','Norme','Quantité','Taille','Marque, modèle','Perçu le','Fabriqué le','À renouveler le','État','Statut','Fin le','Motif','Coût TTC','Remis par']];
+    const c = celluleCSV, lignes = [['Agent','Fonction','Équipement','Norme','Quantité','Taille','Marque, modèle','Perçu le','Fabriqué le','À renouveler le','État','Statut','Fin le','Motif','Coût HT','Coût TTC (ancienne saisie)','Remis par']];
     const agents = Object.fromEntries(S.epi.agents.map(a => [a.id, a]));
     for (const d of S.epi.dotations){
       const a = agents[d.agent_id], art = articleEpi(d.article_id), e = echeanceEpi(d);
       lignes.push([nomAgent(a), a?.fonction, art?.libelle, art?.norme, d.quantite, d.taille, d.marque_modele, d.date_perception, d.date_fabrication, e,
         d.statut === 'en_service' ? ETATS_EPI[etatEpi(d)][1] : '', STATUTS_EPI[d.statut], d.date_fin, d.motif_fin,
-        voitFinances() && d.cout_ttc != null ? String(d.cout_ttc).replace('.', ',') : '', d.remis_par]);
+        voitFinances() && d.cout_ht != null ? String(d.cout_ht).replace('.', ',') : '',
+        voitFinances() && d.cout_ht == null && d.cout_ttc != null ? String(d.cout_ttc).replace('.', ',') : '', d.remis_par]);
     }
     telecharger(`epi-agents-pasly-${aujourdhui()}.csv`, '﻿' + lignes.map(l => l.map(c).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
   },

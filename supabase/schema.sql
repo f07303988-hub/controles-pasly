@@ -2355,7 +2355,8 @@ create table if not exists public.epi_dotations (
   marque_modele text,
   date_fabrication date,
   date_renouvellement date,            -- vide : calculée (perception ou fabrication + durée de vie)
-  cout_ttc numeric check (cout_ttc is null or cout_ttc >= 0),
+  cout_ttc numeric check (cout_ttc is null or cout_ttc >= 0),   -- ancienne saisie, remplacée par cout_ht
+  cout_ht numeric check (cout_ht is null or cout_ht >= 0),
   remis_par text,
   statut text not null default 'en_service' check (statut in ('en_service','remplace','perdu','use','rendu')),
   date_fin date,
